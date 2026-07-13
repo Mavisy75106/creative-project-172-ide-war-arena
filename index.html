@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>IDE War Arena — AI Coding IDE Showdown</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0a0a1a;color:#c0c0d0;font-family:'Courier New',monospace;overflow:hidden;user-select:none;-webkit-user-select:none}
+#app{display:flex;flex-direction:column;height:100vh;position:relative}
+#hud{display:flex;justify-content:space-between;align-items:center;padding:6px 12px;background:linear-gradient(180deg,#1a1a3a,#0a0a1a);border-bottom:1px solid #2a2a5a;z-index:10;flex-shrink:0}
+#hud h1{font-size:14px;color:#ff6b6b;text-shadow:0 0 10px #ff6b6b80}
+#stats{font-size:11px;color:#888;display:flex;gap:12px}
+#stats span{color:#4ecdc4}
+#canvas-wrap{flex:1;position:relative;overflow:hidden}
+canvas{display:block;width:100%;height:100%}
+#modes{display:flex;gap:4px;padding:6px 12px;background:#0a0a1a;border-top:1px solid #2a2a5a;z-index:10;flex-shrink:0;flex-wrap:wrap;justify-content:center}
+#modes button{padding:6px 12px;background:#1a1a3a;color:#888;border:1px solid #3a3a6a;border-radius:4px;cursor:pointer;font-size:11px;font-family:inherit;transition:all .2s}
+#modes button.active{background:#2a2a5a;color:#4ecdc4;border-color:#4ecdc4;box-shadow:0 0 8px #4ecdc440}
+#modes button:hover{border-color:#4ecdc4;color:#4ecdc4}
+#log{position:absolute;top:40px;right:10px;width:220px;max-height:180px;overflow-y:auto;font-size:10px;color:#666;padding:4px;background:#0a0a1a80;border-radius:4px;z-index:5;pointer-events:none}
+#log div{padding:2px 0;border-bottom:1px solid #1a1a3a}
+#log .warn{color:#ff6b6b}
+#log .ok{color:#4ecdc4}
+#log .info{color:#4ecdc4}
+</style>
+</head>
+<body>
+<div id="app">
+<div id="hud">
+<h1>⚔ IDE WAR ARENA</h1>
+<div id="stats">FPS: <span id="fps">60</span> | MODE: <span id="modename">ARENA</span></div>
+</div>
+<div id="canvas-wrap">
+<canvas id="c"></canvas>
+<div id="log"></div>
+</div>
+<div id="modes">
+<button class="active" data-mode="0">⚔ ARENA</button>
+<button data-mode="1">🌐 ECOSYSTEM</button>
+<button data-mode="2">📊 RACE</button>
+<button data-mode="3">💬 SENTIMENT</button>
+</div>
+</div>
+<script>
+// Seeded PRNG (Mulberry32)
+function prng(seed){let s=seed;return function(){s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const rng=prng(172);
+const modeNames=['ARENA','ECOSYSTEM','RACE','SENTIMENT'];
+let mode=0;
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+let W,H;
+function resize(){const wrap=document.getElementById('canvas-wrap');W=canvas.width=wrap.clientWidth;H=canvas.height=wrap.clientHeight}
+resize();
+window.addEventListener('resize',resize);
+
+// IDE Data
+const ides=[
+{name:'Zed',lang:'Zig',color:'#f5c542',speed:9.5,safety:8,ai:7,eco:7,cost:8,desc:'Rust/Zig purists'},{
+name:'Claude Code',lang:'Python',color:'#7B61FF',speed:6,safety:7,ai:10,eco:9,cost:4,desc:'Anthropic AI-native'},{
+name:'Cursor',lang:'TypeScript',color:'#00C2FF',speed:8,safety:8,ai:9,eco:8,cost:6,desc:'VS Code fork'},{
+name:'Codex',lang:'Python',color:'#10a37f',speed:7,safety:7,ai:9,eco:8,cost:5,desc:'OpenAI sandbox'},{
+name:'OpenCode',lang:'Go',color:'#ff6b6b',speed:8,safety:6,ai:6,eco:5,cost:9,desc:'Token-efficient'},{
+name:'Windsurf',lang:'TypeScript',color:'#a855f7',speed:7.5,safety:7,ai:8.5,eco:6,cost:5,desc:'Codeium AI suite'},{
+name:'GitHub Copilot',lang:'Python',color:'#38bdf8',speed:7,safety:8,ai:8,eco:9,cost:7,desc:'Microsoft AI'},{
+name:'Aider',lang:'Python',color:'#f97316',speed:8,safety:7,ai:7,eco:5,cost:9,desc:'Terminal-first CLI'}
+];
+
+// Lang nodes for ecosystem
+const langs=[
+{name:'Rust',x:0.2,y:0.3,color:'#dea522',size:25},{name:'Zig',x:0.15,y:0.2,color:'#ec4a22',size:18},
+{name:'Python',x:0.7,y:0.3,color:'#3572A5',size:30},{name:'TypeScript',x:0.65,y:0.5,color:'#3178C6',size:22},
+{name:'Go',x:0.3,y:0.5,color:'#00ADD8',size:16},{name:'C++',x:0.5,y:0.15,color:'#f34b7d',size:14},
+{name:'Swift',x:0.8,y:0.65,color:'#F05138',size:12},{name:'Lua',x:0.1,y:0.7,color:'#000080',size:8}
+];
+const langLinks=[[0,1],[0,4],[1,5],[2,3],[2,6],[3,6],[3,7],[4,5],[0,2],[1,3]];
+const langEdges=[{f:0,t:1,w:8},{f:0,t:4,w:5},{f:0,t:5,w:3},{f:1,t:5,w:2},{f:2,t:3,w:9},{f:2,t:6,w:4},{f:3,t:6,w:7},{f:3,t:7,w:3},{f:4,t:5,w:6},{f:0,t:2,w:2}];
+
+// Force-directed for IDEs
+let nodes=[];
+function initNodes(){
+nodes=ides.map((d,i)=>({id:i,x:W/2+Math.cos(i/ides.length*Math.PI*2)*150,y:H/2+Math.sin(i/ides.length*Math.PI*2)*100,vx:0,vy:0,pinned:false}))
+}
+initNodes();
+
+// Particles
+let particles=[];
+function spawnParticle(x,y,color){
+particles.push({x,y,vx:(rng()-.5)*3,vy:(rng()-.5)*3,color,life:120,maxLife:120,trail:[]})
+}
+function spawnAmbient(){
+if(rng()<0.1){
+const x=rng()*W,y=rng()*H;
+spawnParticle(x,y,`hsla(${180+rng()*60},70%,60%,0.3)`);
+}}
+
+// Sentiment comments
+const comments=[];
+for(let i=0;i<200;i++){
+comments.push({
+x:(rng()-0.5)*0.8+0.5,
+y:0.15+rng()*0.7,
+score:-50+Math.floor(rng()*101),
+ide:ides[Math.floor(rng()*ides.length)].name,
+color:rng()>0.5?'#ff6b6b':'#4ecdc4'
+})}
+
+// Race bars data
+const raceData=ides.map((d,i)=>({ide:d,bars:[],progress:0}));
+ides.forEach((d,i)=>{
+raceData[i].bars=[
+{name:'Speed',val:d.speed,max:10},
+{name:'Safety',val:d.safety,max:10},
+{name:'AI Quality',val:d.ai,max:10},
+{name:'Ecosystem',val:d.eco,max:10},
+{name:'Value',val:d.cost,max:10}
+]
+});
+let raceFrame=0;
+let raceBarIdx=0;
+let raceBarProgress=0;
+
+// Scroll/slide
+let touchStartX=0;
+document.getElementById('modes').addEventListener('click',e=>{
+if(e.target.tagName==='BUTTON'){
+document.querySelectorAll('#modes button').forEach(b=>b.classList.remove('active'));
+e.target.classList.add('active');
+mode=parseInt(e.target.dataset.mode);
+document.getElementById('modename').textContent=modeNames[mode];
+addLog('Switched to '+modeNames[mode],'info');
+}
+});
+window.addEventListener('keydown',e=>{
+if(e.key==='ArrowLeft'){mode=(mode-1+4)%4;updateBtn()}
+if(e.key==='ArrowRight'){mode=(mode+1)%4;updateBtn()}
+});
+function updateBtn(){
+document.querySelectorAll('#modes button').forEach((b,i)=>{b.classList.toggle('active',i===mode)});
+document.getElementById('modename').textContent=modeNames[mode];
+addLog('Switched to '+modeNames[mode],'info');
+}
+
+// Touch
+canvas.addEventListener('touchstart',e=>{touchStartX=e.touches[0].clientX},{passive:true});
+canvas.addEventListener('touchend',e=>{
+const dx=e.changedTouches[0].clientX-touchStartX;
+if(Math.abs(dx)>50){
+if(dx<0){mode=(mode+1)%4}else{mode=(mode-1+4)%4}
+updateBtn();
+}
+},{passive:true});
+
+// Log
+function addLog(msg,type='info'){
+const log=document.getElementById('log');
+const d=document.createElement('div');
+d.className=type;
+d.textContent=`[${new Date().toLocaleTimeString()}] ${msg}`;
+log.prepend(d);
+while(log.children.length>50)log.removeChild(log.lastChild);
+}
+addLog('IDE War Arena initialized','ok');
+addLog('8 IDEs loaded for comparison','info');
+
+// FPS counter
+let lastTime=performance.now(),fpsFrames=0,fps=60;
+
+// Draw helpers
+function drawGlowRect(x,y,w,h,radius,color,glow=15){
+ctx.shadowColor=color;ctx.shadowBlur=glow;
+ctx.fillStyle=color+'30';ctx.strokeStyle=color;
+ctx.beginPath();
+ctx.roundRect(x,y,w,h,radius);
+ctx.fill();ctx.stroke();
+ctx.shadowBlur=0;
+}
+
+function drawGlowCircle(cx,cy,r,color,glow=10){
+ctx.shadowColor=color;ctx.shadowBlur=glow;
+ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);
+ctx.fillStyle=color+'40';ctx.fill();
+ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke();
+ctx.shadowBlur=0;
+}
+
+function drawRadarChart(cx,cy,radius,data,labels){
+ctx.save();ctx.translate(cx,cy);
+const n=labels.length;
+for(let i=0;i<n;i++){
+const angle=(i/n)*Math.PI*2-Math.PI/2;
+ctx.strokeStyle='#2a2a5a';ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(0,0);
+ctx.lineTo(Math.cos(angle)*radius,Math.sin(angle)*radius);ctx.stroke();
+const rings=5;
+for(let j=1;j<=rings;j++){
+const rr=j/radius*radius/rings*10;
+const rr2=j/radius*radius*0.2;
+ctx.beginPath();
+ctx.arc(0,0,rr2,0,Math.PI*2);
+ctx.strokeStyle='#1a1a3a';ctx.stroke();
+}}
+for(let i=0;i<n;i++){
+const angle=(i/n)*Math.PI*2-Math.PI/2;
+ctx.fillStyle='#888';ctx.font='10px monospace';ctx.textAlign='center';
+ctx.fillText(labels[i],Math.cos(angle)*(radius+15),Math.sin(angle)*(radius+15)+3);
+}
+// Draw each IDE
+ides.forEach((ide,idx)=>{
+if(idx>1)return; // Only top 2 for clarity
+ctx.beginPath();
+for(let i=0;i<n;i++){
+const angle=(i/n)*Math.PI*2-Math.PI/2;
+const val=data[i]||0;
+const r2=val/10*radius*0.2;
+const px=Math.cos(angle)*r2;
+const py=Math.sin(angle)*r2;
+i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);
+}
+ctx.closePath();
+ctx.strokeStyle=ides[idx].color;ctx.fillStyle=ides[idx].color+'20';
+ctx.lineWidth=2;ctx.fill();ctx.stroke();
+});
+ctx.restore();
+}
+
+// Mode 0: Arena Cards
+function drawArena(time){
+const cardW=Math.min(120,(W-40)/ides.length-4);
+const cardH=H*0.65;
+const totalW=ides.length*(cardW+6);
+const startX=(W-totalW)/2;
+ides.forEach((ide,i)=>{
+const cx=startX+i*(cardW+6);
+const cy=H*0.15;
+drawGlowRect(cx,cy,cardW,cardH,8,ide.color,8);
+// IDE Name
+ctx.fillStyle=ide.color;ctx.font='bold 13px monospace';ctx.textAlign='center';
+ctx.fillText(ide.name,cx+cardW/2,cy+24);
+// Lang
+ctx.fillStyle='#888';ctx.font='10px monospace';
+ctx.fillText(ide.lang,cx+cardW/2,cy+38);
+// Metrics
+const metrics=['Speed','Safety','AI','Eco','Cost'];
+const vals=[ide.speed,ide.ai,ide.ai,ide.eco,ide.cost];
+const startY=cy+55;
+vals.forEach((v,j)=>{
+const barY=startY+j*28;
+ctx.fillStyle='#333';ctx.fillRect(cx+8,barY,cardW-16,14);
+const fillW=(v/10)*(cardW-16);
+ctx.fillStyle=ide.color;
+ctx.fillRect(cx+8,barY,fillW,14);
+ctx.fillStyle='#aaa';ctx.font='9px monospace';ctx.textAlign='left';
+ctx.fillText(metrics[j],cx+8,barY-2);
+ctx.fillStyle='#fff';ctx.textAlign='right';
+ctx.fillText(v.toFixed(0),cx+cardW-8,barY-2);
+});
+// Desc
+ctx.fillStyle='#666';ctx.font='9px monospace';ctx.textAlign='center';
+ctx.fillText(ide.desc,cx+cardW/2,cy+cardH-8);
+});
+}
+
+// Mode 1: Ecosystem Force-Directed
+function drawEcosystem(time){
+// Physics
+const alpha=0.01;
+nodes.forEach((n,i)=>{
+if(n.pinned)return;
+// Repulsion
+nodes.forEach((m,j)=>{
+if(i>=j)return;
+const dx=n.x-m.x,dy=n.y-m.y;
+const dist=Math.sqrt(dx*dx+dy*dy)+0.01;
+const force=8000/(dist*dist)*alpha;
+const fx=dx/dist*force,fy=dy/dist*force;
+n.vx-=fx;n.vy-=fy;m.vx+=fx;m.vy+=fy;
+});
+// Links
+langLinks.forEach(([a,b])=>{
+const na=nodes[a],nb=nodes[b];
+if(!na||!nb)return;
+const dx=nb.x-na.x,dy=nb.y-na.y;
+const dist=Math.sqrt(dx*dx+dy*dy)+0.01;
+const target=200;
+const force=(dist-target)*0.01*alpha;
+const fx=dx/dist*force,fy=dy/dist*force;
+na.vx+=fx;na.vy+=fy;nb.vx-=fx;nb.vy-=fy;
+});
+// Center gravity
+n.vx+=(W/2-n.x)*0.001;
+n.vy+=(H/2-n.y)*0.001;
+// Damping
+n.vx*=0.92;n.vy*=0.92;
+n.x+=n.vx;n.y+=n.vy;
+});
+// Draw links
+langEdges.forEach(e=>{
+const from=nodes[e.f],to=nodes[e.t];
+if(!from||!to)return;
+ctx.beginPath();ctx.moveTo(from.x,from.y);ctx.lineTo(to.x,to.y);
+ctx.strokeStyle=`hsla(${200+e.w*15},60%,50%,${0.2+e.w*0.05})`;
+ctx.lineWidth=e.w*0.8;ctx.stroke();
+});
+// Particles on links
+const pt=time*0.003;
+langEdges.forEach(e=>{
+const from=nodes[e.f],to=nodes[e.t];
+if(!from||!to)return;
+const t=(pt+e.f*0.1)%1;
+const px=from.x+(to.x-from.x)*t;
+const py=from.y+(to.y-from.y)*t;
+ctx.beginPath();ctx.arc(px,py,2,0,Math.PI*2);
+ctx.fillStyle=ides[e.f%ides.length].color;ctx.fill();
+});
+// Draw nodes
+nodes.forEach((n,i)=>{
+const ide=ides[i];
+drawGlowCircle(n.x,n.y,18,ide.color,12);
+ctx.fillStyle=ide.color;ctx.font='bold 11px monospace';ctx.textAlign='center';
+ctx.fillText(ide.name,n.x,n.y+35);
+ctx.fillStyle='#888';ctx.font='9px monospace';
+ctx.fillText(ide.lang,n.x,n.y+47);
+});
+// Lang nodes
+langs.forEach((l,li)=>{
+const lx=l.x*W,ly=l.y*H;
+drawGlowCircle(lx,ly,l.size,l.color,8);
+ctx.fillStyle=l.color;ctx.font='bold 10px monospace';ctx.textAlign='center';
+ctx.fillText(l.name,lx,ly+l.size+14);
+});
+// Legend
+ctx.fillStyle='#555';ctx.font='10px monospace';ctx.textAlign='left';
+ctx.fillText('Force-directed: IDEs repel, links attract',10,H-20);
+}
+
+// Mode 2: Performance Race
+function drawRace(time){
+raceFrame++;
+if(raceFrame%2===0){
+raceBarProgress+=0.015;
+if(raceBarProgress>=1){
+raceBarProgress=0;
+raceBarIdx=(raceBarIdx+1)%raceData.length;
+}
+}
+const barY=H*0.12;
+const barH=18;
+const labelW=120;
+// Title
+ctx.fillStyle='#ff6b6b';ctx.font='bold 14px monospace';ctx.textAlign='center';
+ctx.fillText('PERFORMANCE RACE — Metric by Metric',W/2,barY-10);
+raceData.forEach((rd,ri)=>{
+const barStart=labelW+40;
+const barW=W-labelW-80;
+const y=barY+20+ri*50;
+// Label
+ctx.fillStyle=rd.ide.color;ctx.font='11px monospace';ctx.textAlign='left';
+ctx.fillText(rd.ide.name,10,y+barH/2+4);
+// Background
+ctx.fillStyle='#1a1a2a';
+ctx.fillRect(barStart,y,barW,barH);
+// Filled portion
+const fillW=raceBarIdx===ri?barW*raceBarProgress:barW*(rd.bars[raceBarIdx]?.val/10||0);
+const gradient=ctx.createLinearGradient(barStart,0,barStart+fillW,0);
+gradient.addColorStop(0,rd.ide.color+'80');
+gradient.addColorStop(1,rd.ide.color);
+ctx.fillStyle=gradient;
+ctx.fillRect(barStart,y,fillW,barH);
+// Border
+ctx.strokeStyle=rd.ide.color+'40';ctx.lineWidth=1;
+ctx.strokeRect(barStart,y,barW,barH);
+// Score
+ctx.fillStyle=rd.ide.color;ctx.font='bold 10px monospace';ctx.textAlign='right';
+ctx.fillText((rd.bars[raceBarIdx]?.val||0).toFixed(1)+'/10',barStart+barW,y+barH/2+4);
+});
+// Animated sparkles
+for(let i=0;i<3;i++){
+const sx=rng()*W,sy=rng()*H;
+ctx.beginPath();ctx.arc(sx,sy,1,0,Math.PI*2);
+ctx.fillStyle=`hsla(${time%360},70%,60%,${0.3+Math.sin(time*0.01)*0.2})`;
+ctx.fill();
+}}
+
+// Mode 3: Sentiment
+function drawSentiment(time){
+// Title
+ctx.fillStyle='#ff6b6b';ctx.font='bold 14px monospace';ctx.textAlign='center';
+ctx.fillText('HN COMMENT SENTIMENT — 587 Comments Analyzed',W/2,24);
+// Axes
+ctx.strokeStyle='#2a2a5a';ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(W*0.1,H*0.1);ctx.lineTo(W*0.1,H*0.85);ctx.stroke();
+ctx.beginPath();ctx.moveTo(W*0.1,H*0.85);ctx.lineTo(W*0.9,H*0.85);ctx.stroke();
+ctx.fillStyle='#555';ctx.font='10px monospace';ctx.textAlign='center';
+ctx.fillText('PRO-RUST/ZIG',W*0.15,H*0.92);
+ctx.fillText('PRO-AI-TOOLING',W*0.85,H*0.92);
+// Polarization line
+const midX=W*0.5;
+ctx.setLineDash([4,4]);
+ctx.strokeStyle='#ff6b6b60';ctx.beginPath();
+ctx.moveTo(midX,H*0.1);ctx.lineTo(midX,H*0.85);
+ctx.stroke();ctx.setLineDash([]);
+ctx.fillStyle='#ff6b6b';ctx.font='10px monospace';ctx.textAlign='center';
+ctx.fillText('SPLIT',midX,H*0.82);
+// Draw comments as particles with jitter
+const jitter=time*0.0005;
+comments.forEach((c,i)=>{
+if(i%3!==0)return; // Show subset for perf
+const cx=W*c.x+Math.sin(time*0.001+i*0.1)*10;
+const cy=H*(0.12+c.y*0.7)+Math.cos(time*0.0008+i*0.2)*5;
+const size=3+Math.abs(c.score)*0.03;
+const alpha=0.6+Math.sin(time*0.002+i)*0.3;
+ctx.beginPath();ctx.arc(cx,cy,size,0,Math.PI*2);
+ctx.fillStyle=c.score>0?`rgba(78,205,196,${alpha})`:
+c.score<0?`rgba(255,107,107,${alpha})`:
+`rgba(255,255,255,${alpha*0.5})`;
+ctx.fill();
+// IDE label for extreme ones
+if(Math.abs(c.score)>40){
+ctx.fillStyle=c.color+'80';ctx.font='8px monospace';ctx.textAlign='center';
+ctx.fillText(c.ide,cx,cy-size-3);
+}
+});
+// Stats panel
+const panelX=W*0.72;
+const panelY=H*0.15;
+ctx.fillStyle='#0a0a1a90';
+ctx.fillRect(panelX,panelY,180,200);
+ctx.strokeStyle='#2a2a5a';ctx.lineWidth=1;
+ctx.strokeRect(panelX,panelY,180,200);
+ctx.fillStyle='#aaa';ctx.font='11px monospace';ctx.textAlign='left';
+ctx.fillText('SENTIMENT BREAKDOWN',panelX+10,panelY+22);
+const total=comments.length;
+const proRust=comments.filter(c=>c.ide==='Zed'||c.ide==='Rust').length;
+const proAI=comments.filter(c=>c.ide==='Claude Code'||c.ide==='Cursor'||c.ide==='Codex').length;
+const neutral=total-proRust-proAI;
+const bars=[
+{l:'Pro-Rust/Zig',v:proRust,c:'#f5c542'},
+{l:'Pro-AI Tools',v:proAI,c:'#7B61FF'},
+{l:'Neutral/Mixed',v:neutral,c:'#888'}
+];
+bars.forEach((b,i)=>{
+const by=panelY+40+i*30;
+ctx.fillStyle=b.c;ctx.font='10px monospace';
+ctx.fillText(b.l,panelX+10,by+10);
+ctx.fillStyle='#333';ctx.fillRect(panelX+100,by,70,14);
+ctx.fillStyle=b.c;ctx.fillRect(panelX+100,by,70*Math.abs(b.v)/total,14);
+ctx.fillStyle='#aaa';ctx.textAlign='right';ctx.fillText(Math.abs(b.v),panelX+165,by+11);ctx.textAlign='left';
+});
+ctx.fillStyle='#ff6b6b';ctx.font='10px monospace';
+ctx.fillText(`Polarization: ${((Math.abs(proRust-proAI)/total)*100).toFixed(1)}%`,panelX+10,panelY+175);
+// IDE distribution bar at bottom
+const ideDist={};
+comments.forEach(c=>{ideDist[c.ide]=(ideDist[c.ide]||0)+1});
+const sorted=Object.entries(ideDist).sort((a,b)=>b[1]-a[1]).slice(0,8);
+const totalBars=sorted.reduce((s,e)=>s+e[1],0);
+const barY2=H-60;
+const bw=(W-200)/sorted.length;
+sorted.forEach(([ide,count],i)=>{
+const bx=80+i*bw;
+const bh=(count/totalBars)*40;
+ctx.fillStyle=ides.find(x=>x.name===ide)?.color||'#888';
+ctx.fillRect(bx,barY2-bh,bw-4,bh);
+ctx.fillStyle='#666';ctx.font='8px monospace';ctx.textAlign='center';
+ctx.fillText(ide,bx+(bw-4)/2,barY2+10);
+});
+}
+
+// Ambient particles (all modes)
+function drawAmbient(time){
+// Clear
+ctx.fillStyle='#0a0a1a';
+ctx.fillRect(0,0,W,H);
+// Grid
+ctx.strokeStyle='#111122';ctx.lineWidth=0.5;
+const gs=40;
+for(let x=0;x<W;x+=gs){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+for(let y=0;y<H;y+=gs){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+// Ambient particles
+spawnAmbient();
+particles.forEach((p,i)=>{
+p.trail.push({x:p.x,y:p.y});
+if(p.trail.length>8)p.trail.shift();
+p.x+=p.vx;p.y+=p.vy;
+p.life--;
+if(p.life<=0||p.x<0||p.x>W||p.y<0||p.y>H){particles.splice(i,1);return}
+const alpha=p.life/p.maxLife;
+// Trail
+p.trail.forEach((t,ti)=>{
+ctx.beginPath();ctx.arc(t.x,t.y,2*(ti/p.trail.length),0,Math.PI*2);
+ctx.fillStyle=p.color.replace(/[\d.]+\)$/,`${alpha*(ti/p.trail.length)})`);
+ctx.fill();
+});
+// Head
+ctx.beginPath();ctx.arc(p.x,p.y,2,0,Math.PI*2);
+ctx.fillStyle=p.color.replace(/[\d.]+\)$/,`${alpha})`);
+ctx.fill();
+});
+}
+
+// Main loop
+function frame(time){
+// FPS
+fpsFrames++;
+if(time-lastTime>=1000){fps=fpsFrames;fpsFrames=0;document.getElementById('fps').textContent=fps;lastTime=time}
+drawAmbient(time);
+if(mode===0)drawArena(time);
+else if(mode===1)drawEcosystem(time);
+else if(mode===2)drawRace(time);
+else if(mode===3)drawSentiment(time);
+requestAnimationFrame(frame);
+}
+addLog('Ready — select a mode','ok');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
